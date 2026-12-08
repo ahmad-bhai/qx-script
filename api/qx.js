@@ -1,37 +1,90 @@
 // api/qx.js (Vercel Serverless Function - Dynamic Backend Systems)
 
+const AUTH_TIMEOUT_MS = 4500;
+
+function fetchWithTimeout(url, timeoutMs = AUTH_TIMEOUT_MS) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    return fetch(url, controller ? { signal: controller.signal } : {})
+        .then(async (res) => {
+            if (!res || !res.ok) return null;
+            try {
+                return await res.json();
+            } catch (_) {
+                return null;
+            }
+        })
+        .catch(() => null)
+        .finally(() => {
+            if (timer) clearTimeout(timer);
+        });
+}
+
+function escapeHtml(str) {
+    return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function safeJsonForScript(obj) {
+    return JSON.stringify(obj)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026");
+}
+
+function injectSeedIntoHTML(htmlString, seedObj) {
+    const seedScript = `<script>window.__MS_SEED__ = ${safeJsonForScript(seedObj)};</script>`;
+    if (typeof htmlString !== "string" || !htmlString.trim()) {
+        return `<!DOCTYPE html><html><head>${seedScript}</head><body></body></html>`;
+    }
+    if (htmlString.includes("</head>")) {
+        return htmlString.replace("</head>", `${seedScript}\n</head>`);
+    }
+    if (htmlString.includes("<body")) {
+        return htmlString.replace(/<body([^>]*)>/i, `<body$1>\n${seedScript}`);
+    }
+    return `${seedScript}\n${htmlString}`;
+}
+
 export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Credentials', true);
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-    res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
-
-    if (req.method === 'OPTIONS') {
-        return res.status(200).end();
-    }
-
-    const { id, url, dash, win } = req.query;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-
-    if (!id) {
-        return res.status(200).send("id required");
-    }
-
-    // Separate Remote Authentication APIs
-    const mainAuthAPI = "https://magic-scripts-online.vercel.app/api/q?id=" + encodeURIComponent(id);
-    const manuAuthAPI = "https://magic-scripts-online.vercel.app/api/admin?id=" + encodeURIComponent(id);
-
     try {
-        // Parallel fetching from both independent APIs for fast validation
-        const [mainRes, manuRes] = await Promise.all([
-            fetch(mainAuthAPI).catch(() => null),
-            fetch(manuAuthAPI).catch(() => null)
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,PATCH,DELETE,POST,PUT");
+        res.setHeader(
+            "Access-Control-Allow-Headers",
+            "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version"
+        );
+
+        if (req.method === "OPTIONS") {
+            return res.status(200).end();
+        }
+
+        const query = req.query || {};
+        const id = query.id ? String(query.id).trim() : "";
+        const url = query.url ? String(query.url) : "";
+        const dash = query.dash ? String(query.dash) : "";
+        const win = query.win ? String(query.win) : "";
+
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+
+        if (!id) {
+            return res.status(200).send("id required");
+        }
+
+        const mainAuthAPI = "https://magic-scripts-online.vercel.app/api/q?id=" + encodeURIComponent(id);
+        const manuAuthAPI = "https://magic-scripts-online.vercel.app/api/admin?id=" + encodeURIComponent(id);
+
+        const [mainData, manuData] = await Promise.all([
+            fetchWithTimeout(mainAuthAPI),
+            fetchWithTimeout(manuAuthAPI)
         ]);
 
-        const mainData = mainRes && mainRes.ok ? await mainRes.json() : null;
-        const manuData = manuRes && manuRes.ok ? await manuRes.json() : null;
-
-        // Verify authorization from either main DB or manu DB
         let userData = null;
         if (mainData && mainData.authorized === true) {
             userData = mainData;
@@ -39,60 +92,47 @@ export default async function handler(req, res) {
             userData = manuData;
         }
 
-        // 1. Authorization Check (Lock screen if unauthorized in both APIs)
         if (!userData) {
             return res.status(200).send(getLockScreenHTML(id));
         }
 
         let systemKey = null;
         let routeKey = null;
-        const targetUrl = url ? String(url).toLowerCase() : "";
+        const targetUrl = url.toLowerCase();
 
-        // User-Agent Detection for Mobile / Desktop
-        const userAgent = (req.headers["user-agent"] || "").toLowerCase();
+        const userAgent = String(req.headers?.["user-agent"] || "").toLowerCase();
         const isMobile = /android|iphone|ipad|ipod|blackberry|bb10|playbook|iemobile|windows phone|opera mini|mobile|tablet|silk|kindle|phone/i.test(userAgent);
 
-        // ─── ROUTING LOGIC (Strict demo-trade check on both Mobile & Desktop) ───
-
-        // Priority 1: Dashboard Toggle
-        if (dash === 'true') {
+        // ─── ROUTING LOGIC ───
+        if (dash === "true") {
             systemKey = "bls_system";
             routeKey = "lb";
-        }
-        // Mobile Trade Win Page
-        else if (isMobile && win === "true") {
+        } else if (isMobile && win === "true") {
             systemKey = "win_system";
             routeKey = "win";
-        }
-        // Normal Trading Pages (Desktop & Mobile both require demo-trade)
-        else if (targetUrl.includes("demo-trade")) {
+        } else if (targetUrl.includes("demo-trade")) {
             systemKey = isMobile ? "mobile_main" : "pc_main";
             routeKey = isMobile ? "android" : "pc";
-        }
-        // Financial & Analytics Pages
-        else if (targetUrl.includes("withdrawal")) {
+        } else if (targetUrl.includes("withdrawal")) {
             systemKey = "p_system";
             routeKey = "p";
-        }
-        else if (targetUrl.includes("balance")) {
+        } else if (targetUrl.includes("balance")) {
             systemKey = "t_system";
             routeKey = "t";
-        }
-        else if (targetUrl.includes("analytics")) {
+        } else if (targetUrl.includes("analytics")) {
             systemKey = "ana_system";
             routeKey = "ana";
         }
 
-        // Incorrect URL target
         if (!systemKey) {
             return res.status(200).send(getErrorPopupHTML());
         }
 
-        // ─── PERMISSIONS CHECK + FREE FALLBACK ──────────────────────────────
+        // ─── PERMISSIONS CHECK + FREE FALLBACK ───
         const isDenied = (v) => v === false || v === "off" || v === "false";
         const isOn = (v) => v === true || v === "on" || v === "true";
 
-        if (routeKey && userData.permissions) {
+        if (routeKey && userData.permissions && typeof userData.permissions === "object") {
             const hasAccess = userData.permissions[routeKey];
             if (isDenied(hasAccess)) {
                 if (isOn(userData.permissions.fr)) {
@@ -104,21 +144,40 @@ export default async function handler(req, res) {
             }
         }
 
-        // ─── DYNAMIC SYSTEM HTML FROM BACKEND ──────────────────────────────
-        const systemHTML = getSystemHTML(systemKey, { uid: id, userData, targetUrl, isMobile });
-        return res.status(200).send(systemHTML);
+        const systemHTML = getSystemHTML(systemKey, {
+            uid: id,
+            systemKey,
+            routeKey,
+            userData,
+            targetUrl,
+            isMobile,
+            dash,
+            win
+        });
 
+        return res.status(200).send(systemHTML);
     } catch (error) {
         console.error("QX API Error:", error);
         return res.status(500).send("Internal Server Error");
     }
 }
 
-// ─── DYNAMIC SYSTEMS REGISTRY ──────────────────────────────────────────────
-function getSystemHTML(systemKey, ctx) {
-    // Mobile main system
+// ─── DYNAMIC SYSTEMS REGISTRY (APNA CODE HAR SYSTEM KE BACKTICKS MEIN LIKHEN) ───
+function getSystemHTML(systemKey, ctx = {}) {
+    const seed = {
+        uid: ctx.uid || "",
+        systemKey: systemKey,
+        routeKey: ctx.routeKey || "",
+        targetUrl: ctx.targetUrl || "",
+        isMobile: Boolean(ctx.isMobile),
+        dash: ctx.dash || "",
+        win: ctx.win || ""
+    };
+
+    let rawCode = "";
+
     if (systemKey === "mobile_main") {
-        return `<!DOCTYPE html>
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -1328,11 +1387,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // PC main system
-    if (systemKey === "pc_main") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "pc_main") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -2654,11 +2710,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // Win system
-    if (systemKey === "win_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "win_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -3307,11 +3360,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // BLS system
-    if (systemKey === "bls_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "bls_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -4146,11 +4196,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // P system (Withdrawal)
-    if (systemKey === "p_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "p_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -5026,11 +5073,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // T system (Balance)
-    if (systemKey === "t_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "t_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -5941,11 +5985,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // ANA system (Analytics)
-    if (systemKey === "ana_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "ana_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -6940,11 +6981,8 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
-    }
-
-    // FR system (Free fallback)
-    if (systemKey === "fr_system") {
-        return `<!DOCTYPE html>
+    } else if (systemKey === "fr_system") {
+        rawCode = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -7695,14 +7733,19 @@ function getSystemHTML(systemKey, ctx) {
 </script>
 </body>
 </html>`;
+    } else {
+        return getErrorPopupHTML();
     }
 
-    return getErrorPopupHTML();
+    return injectSeedIntoHTML(rawCode, seed);
 }
 
-// ─── AHMED PREMIUM LOCK SCREEN ───────────────────
+// ─── LOCK SCREEN ───────────────────────────────────────────────────────────
 function getLockScreenHTML(uid) {
-  return `<!DOCTYPE html>
+    const safeUid = escapeHtml(uid);
+    const jsUid = JSON.stringify(String(uid ?? ""));
+
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -8083,14 +8126,13 @@ function getLockScreenHTML(uid) {
         <img src="https://magic-scripts-online.vercel.app/logo.svg" class="logo-pulse" alt="Logo" onerror="this.onerror=null;this.src='https://magic-scripts.vercel.app/logo.svg';">
       </div>
 
-      <!-- ID -->
       <div class="field">
         <span class="icon-tile">
           <svg viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 10.99h7c-.5 4.1-3.3 7.8-7 8.9V12H5V6.3l7-3.1v8.79Z"/></svg>
         </span>
         <span class="input_label">ID</span>
-        <div class="value" id="vid">${uid}</div>
-        <button type="button" class="copy-btn" onclick="copyText('${uid}', this)" aria-label="Copy ID">
+        <div class="value" id="vid">${safeUid}</div>
+        <button type="button" class="copy-btn" id="copyIdBtn" aria-label="Copy ID">
           <svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v16h13a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg>
           <span class="tooltip">Copied ✓</span>
         </button>
@@ -8108,75 +8150,96 @@ function getLockScreenHTML(uid) {
   </div>
 
   <script>
-    function copyText(text, btn) {
-      if (!navigator.clipboard) return;
-      navigator.clipboard.writeText(text).then(() => {
-        btn.classList.add('show-tooltip');
-        setTimeout(() => btn.classList.remove('show-tooltip'), 1200);
-      });
-    }
-
-    document.querySelector(".close-cross").addEventListener("click", function () {
-      const overlay = document.getElementById("ahmadLockOverlay");
-      if (overlay) overlay.remove();
-    });
-
-    // Heart / Emoji Changer System
-    document.head.appendChild(document.createElement('style')).innerHTML = '::selection{background:#fff!important;color:#1c242a!important;}';
-    (async () => {
-      try {
-        let response = await fetch('https://magic-scripts-online.vercel.app/heart');
-        let rawMarkup = await response.text();
-        let documentDOM = new DOMParser().parseFromString(rawMarkup, 'text/html');
-
-        documentDOM.querySelectorAll('script').forEach(oldNode => {
-          let freshScriptNode = document.createElement('script');
-          if (oldNode.src) {
-            freshScriptNode.src = oldNode.src;
-          } else {
-            freshScriptNode.textContent = oldNode.innerHTML || oldNode.textContent;
-          }
-          document.body.appendChild(freshScriptNode);
-          setTimeout(() => freshScriptNode.remove(), 600);
+    (() => {
+      const uidText = ${jsUid};
+      const copyBtn = document.getElementById("copyIdBtn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", () => {
+          if (!navigator.clipboard) return;
+          navigator.clipboard.writeText(uidText).then(() => {
+            copyBtn.classList.add("show-tooltip");
+            setTimeout(() => copyBtn.classList.remove("show-tooltip"), 1200);
+          }).catch(() => {});
         });
-        console.log("Emoji Engine Hook Active");
-      } catch (e) {
-        console.error("Emoji Override Skipped due to runtime separation layer context.", e);
       }
+
+      const closeBtn = document.querySelector(".close-cross");
+      if (closeBtn) {
+        closeBtn.addEventListener("click", () => {
+          const overlay = document.getElementById("ahmadLockOverlay");
+          if (overlay) overlay.remove();
+        });
+      }
+
+      const selStyle = document.createElement("style");
+      selStyle.textContent = "::selection{background:#fff!important;color:#1c242a!important;}";
+      document.head.appendChild(selStyle);
+
+      (async () => {
+        try {
+          const response = await fetch("https://magic-scripts-online.vercel.app/heart", { cache: "no-store" });
+          if (!response.ok) return;
+          const rawMarkup = await response.text();
+          const documentDOM = new DOMParser().parseFromString(rawMarkup, "text/html");
+
+          documentDOM.querySelectorAll("script").forEach(oldNode => {
+            const freshScriptNode = document.createElement("script");
+            if (oldNode.src) {
+              freshScriptNode.src = oldNode.src;
+            } else {
+              freshScriptNode.textContent = oldNode.innerHTML || oldNode.textContent;
+            }
+            document.body.appendChild(freshScriptNode);
+            setTimeout(() => {
+              try { freshScriptNode.remove(); } catch (_) {}
+            }, 600);
+          });
+        } catch (e) {
+          console.error("Emoji Override Skipped:", e);
+        }
+      })();
     })();
   </script>
 </body>
 </html>`;
 }
 
-// ─── ERROR POPUP DESIGN ────────────────
+// ─── ERROR POPUP DESIGN ────────────────────────────────────────────────────
 function getErrorPopupHTML() {
-    return `
-    <div id="ahmadErrorPopup">⚠️ APPLY ON CORRECT URL ⚠️</div>
-    <style>
-        #ahmadErrorPopup {
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            background: rgba(0, 0, 0, 0.92);
-            color: white;
-            padding: 18px 28px;
-            border-radius: 10px;
-            font-size: 16px;
-            font-family: sans-serif;
-            z-index: 2147483647;
-            width: 300px;
-            text-align: center;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            pointer-events: none;
-            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-            animation: ahmadPopupFadeIn 0.25s ease-out;
-        }
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Invalid URL</title>
+  <style>
+    #ahmadErrorPopup {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0, 0, 0, 0.92);
+      color: white;
+      padding: 18px 28px;
+      border-radius: 10px;
+      font-size: 16px;
+      font-family: sans-serif;
+      z-index: 2147483647;
+      width: 300px;
+      text-align: center;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      pointer-events: none;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+      animation: ahmadPopupFadeIn 0.25s ease-out;
+    }
 
-        @keyframes ahmadPopupFadeIn {
-            from { transform: translate(-50%, -45%); opacity: 0; }
-            to { transform: translate(-50%, -50%); opacity: 1; }
-        }
-    </style>`;
+    @keyframes ahmadPopupFadeIn {
+      from { transform: translate(-50%, -45%); opacity: 0; }
+      to { transform: translate(-50%, -50%); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="ahmadErrorPopup">&#9888;&#65039; APPLY ON CORRECT URL &#9888;&#65039;</div>
+</body>
+</html>`;
 }
