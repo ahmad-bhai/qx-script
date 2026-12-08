@@ -428,11 +428,11 @@ function getSystemHTML(systemKey, ctx) {
       border: 1px solid var(--border-soft);
       border-radius: 16px;
       box-shadow: 0 14px 32px rgba(17, 24, 39, 0.2);
-      z-index: 60;
+      z-index: 9999999;
       padding: 6px;
     }
     #flagDropdown.open {
-      display: block;
+      display: block !important;
     }
     #flagDropdown div {
       padding: 8px 10px;
@@ -661,21 +661,21 @@ function getSystemHTML(systemKey, ctx) {
       <label class="field">
         <span class="icon-tile"><img class="input_img user_img" alt=""></span>
         <span class="input_label">USER</span>
-        <input class="input" id="user" type="text" value="${user || 'MAGIC SCRIPTS'}">
+        <input class="input" id="user" type="text" value="${user}">
       </label>
 
       <!-- INPUT: ID -->
       <label class="field">
         <span class="icon-tile"><img class="input_img id_img" alt=""></span>
         <span class="input_label">ID</span>
-        <input class="input" id="id" type="number" value="${id || ''}">
+        <input class="input" id="id" type="number" value="${id}">
       </label>
 
       <!-- INPUT: EMAIL -->
       <label class="field">
         <span class="icon-tile"><img class="input_img email_img" alt=""></span>
         <span class="input_label">EMAIL</span>
-        <input class="input" id="email" type="email" value="${email || ''}" placeholder="Enter email">
+        <input class="input" id="email" type="email" value="${email}" placeholder="Enter email">
       </label>
 
       <!-- INPUT: START PROFIT -->
@@ -715,9 +715,9 @@ function getSystemHTML(systemKey, ctx) {
       </div>
     </div>
   </div>
-  <script>
+
+<script>
 (() => {
-    // Clean up any previous instance so re-opening never leaves stale listeners or duplicate loops
     if (window.__msMobileSystemCleanup) {
         try { window.__msMobileSystemCleanup(); } catch (_) {}
     }
@@ -780,8 +780,8 @@ function getSystemHTML(systemKey, ctx) {
         }
     })();
 
-    // ─── DYNAMIC BACKEND-INJECTED VALUES (Source / Template Ready) ───
-    const backendSeed = {
+    // ─── DYNAMIC BACKEND VALUES ───
+    const rawSeed = {
         uid: `${uid}`,
         user: `${user}`,
         id: `${id}`,
@@ -789,7 +789,17 @@ function getSystemHTML(systemKey, ctx) {
         flag: `${flag}`
     };
 
-    // Remove any legacy cached user keys so stale data never appears
+    const isUnreplaced = (val) => typeof val === "string" && val.trim().startsWith("${") && val.trim().endsWith("}");
+
+    const backendSeed = {
+        uid: isUnreplaced(rawSeed.uid) ? "" : String(rawSeed.uid).trim(),
+        user: isUnreplaced(rawSeed.user) ? "" : String(rawSeed.user),
+        id: isUnreplaced(rawSeed.id) ? "" : String(rawSeed.id),
+        email: isUnreplaced(rawSeed.email) ? "" : String(rawSeed.email),
+        flag: isUnreplaced(rawSeed.flag) ? "pk" : (String(rawSeed.flag).trim().toLowerCase() || "pk")
+    };
+
+    // Remove any cached user keys so stale data never appears
     try {
         Object.keys(localStorage).forEach(k => {
             if (k.startsWith("cache_user_")) {
@@ -805,7 +815,7 @@ function getSystemHTML(systemKey, ctx) {
             const match = urlStr.match(/[?&]id=([0-9]+)/);
             let validId = match ? match[1] : "";
 
-            if (!validId && backendSeed.uid && !backendSeed.uid.startsWith("${")) {
+            if (!validId && backendSeed.uid) {
                 validId = backendSeed.uid;
             }
             if (!validId) {
@@ -826,11 +836,28 @@ function getSystemHTML(systemKey, ctx) {
         }
     })();
 
-    // ─── UI ASSETS & COUNTRY FLAG DROPDOWN ───
+    // ─── UI ASSETS (WITH SVG FALLBACK SO ICONS NEVER DISAPPEAR) ───
     const baseURL = "https://magic-scripts-online.vercel.app";
+    const fallbackSvg = (svgBody) =>
+        "data:image/svg+xml;utf8," +
+        encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#ffffff">${svgBody}</svg>`);
+
+    const iconFallbacks = {
+        ".user_img": fallbackSvg(`<path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm0 2c-3.3 0-6 1.7-6 3.8V20h12v-2.2c0-2.1-2.7-3.8-6-3.8Z"/>`),
+        ".id_img": fallbackSvg(`<path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2 4v6h5V9H6Zm7 1v1.5h6V10h-6Zm0 3v1.5h6V13h-6Z"/>`),
+        ".email_img": fallbackSvg(`<path d="M20 6H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2Zm0 3.2-8 5-8-5V8l8 5 8-5v1.2Z"/>`),
+        ".pl_img": fallbackSvg(`<path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm1 15h-2v-1.1c-1.1-.2-2-.9-2.2-2l1.8-.4c.2.6.8 1 1.6 1 .9 0 1.5-.4 1.5-1 0-.7-.6-1-1.8-1.3-1.6-.4-2.7-1-2.7-2.5 0-1.2.9-2 2.2-2.2V6h2v1.1c1 .2 1.8.8 2 1.8l-1.8.4c-.2-.5-.7-.9-1.4-.9-.8 0-1.3.4-1.3.9 0 .6.6.9 1.8 1.2 1.7.4 2.7 1.1 2.7 2.6 0 1.3-.9 2.1-2.3 2.3V17Z"/>`)
+    };
+
     const setImgSrc = (selector, path) => {
         const el = document.querySelector(selector);
-        if (el) el.src = baseURL + path;
+        if (!el) return;
+        const fb = iconFallbacks[selector] || "";
+        el.onerror = () => {
+            el.onerror = null;
+            if (fb) el.src = fb;
+        };
+        el.src = baseURL + path;
     };
 
     setImgSrc(".user_img", "/user.png");
@@ -838,6 +865,7 @@ function getSystemHTML(systemKey, ctx) {
     setImgSrc(".email_img", "/email.png");
     setImgSrc(".pl_img", "/pl.png");
 
+    // ─── COUNTRY FLAG DROPDOWN ───
     const flagList = [
         ["pk", "Pakistan"], ["in", "India"], ["br", "Brazil"], ["bd", "Bangladesh"],
         ["sa", "Saudi Arabia"], ["ae", "United Arab Emirates"], ["tr", "Turkey"], ["lk", "Sri Lanka"],
@@ -856,13 +884,22 @@ function getSystemHTML(systemKey, ctx) {
     const flagImg = document.getElementById("flagImg");
     const flagText = document.getElementById("flagText");
 
-    const initialFlag = (backendSeed.flag && !backendSeed.flag.startsWith("${"))
-        ? backendSeed.flag.toLowerCase()
-        : "pk";
-    window.selectedFlag = initialFlag;
+    const setFlagUI = (code) => {
+        const cleanCode = String(code || "pk").toLowerCase();
+        window.selectedFlag = cleanCode;
+        const found = flagList.find(f => f[0] === cleanCode);
+        if (flagText) flagText.innerText = found ? found[1] : cleanCode.toUpperCase();
+        if (flagImg) {
+            flagImg.onerror = () => {
+                flagImg.onerror = null;
+                flagImg.style.display = "none";
+            };
+            flagImg.style.display = "block";
+            flagImg.src = `https://flagcdn.com/16x12/${cleanCode}.png`;
+        }
+    };
 
-    if (flagText) flagText.innerText = flagList.find(f => f[0] === initialFlag)?.[1] || "Pakistan";
-    if (flagImg) flagImg.src = `https://flagcdn.com/16x12/${initialFlag}.png`;
+    setFlagUI(backendSeed.flag || "pk");
 
     if (flagDropdown) {
         flagDropdown.innerHTML = "";
@@ -872,14 +909,13 @@ function getSystemHTML(systemKey, ctx) {
             div.style.display = "flex";
             div.style.alignItems = "center";
             div.style.cursor = "pointer";
-            div.innerHTML = `<img src="https://flagcdn.com/16x12/${f[0]}.png" style="margin-right:10px;" alt="">${f[1]}`;
-            div.onclick = (e) => {
+            div.innerHTML = `<img src="https://flagcdn.com/16x12/${f[0]}.png" style="margin-right:10px;" alt="" onerror="this.style.display='none'">${f[1]}`;
+            div.addEventListener("click", (e) => {
                 e.stopPropagation();
-                if (flagImg) flagImg.src = `https://flagcdn.com/16x12/${f[0]}.png`;
-                if (flagText) flagText.innerText = f[1];
-                window.selectedFlag = f[0];
+                setFlagUI(f[0]);
+                flagDropdown.classList.remove("open");
                 flagDropdown.style.display = "none";
-            };
+            });
             flagDropdown.appendChild(div);
         });
     }
@@ -887,10 +923,20 @@ function getSystemHTML(systemKey, ctx) {
     if (flagInput && flagDropdown) {
         addListener(flagInput, "click", (e) => {
             e.stopPropagation();
-            flagDropdown.style.display = flagDropdown.style.display === "block" ? "none" : "block";
+            const isOpen = flagDropdown.classList.contains("open") || flagDropdown.style.display === "block";
+            if (isOpen) {
+                flagDropdown.classList.remove("open");
+                flagDropdown.style.display = "none";
+            } else {
+                flagDropdown.classList.add("open");
+                flagDropdown.style.display = "block";
+            }
         });
-        addListener(document, "click", () => {
-            flagDropdown.style.display = "none";
+        addListener(document, "click", (e) => {
+            if (!flagDropdown.contains(e.target) && !flagInput.contains(e.target)) {
+                flagDropdown.classList.remove("open");
+                flagDropdown.style.display = "none";
+            }
         });
     }
 
@@ -918,21 +964,18 @@ function getSystemHTML(systemKey, ctx) {
         const resolvedEmail = data.email ?? "";
         const resolvedFlag = data.flag ?? "";
 
-        if (resolvedUser && !String(resolvedUser).startsWith("${") && userInput) {
+        if (resolvedUser !== "" && !isUnreplaced(resolvedUser) && userInput) {
             userInput.value = resolvedUser;
         }
-        if (resolvedTraderId && !String(resolvedTraderId).startsWith("${") && idInput) {
+        if (resolvedTraderId !== "" && !isUnreplaced(resolvedTraderId) && idInput) {
             idInput.value = resolvedTraderId;
         }
-        if (resolvedEmail && !String(resolvedEmail).startsWith("${") && emailInput) {
+        if (resolvedEmail !== "" && !isUnreplaced(resolvedEmail) && emailInput) {
             emailInput.value = resolvedEmail;
         }
 
-        if (resolvedFlag && !String(resolvedFlag).startsWith("${")) {
-            const code = String(resolvedFlag).toLowerCase();
-            window.selectedFlag = code;
-            if (flagImg) flagImg.src = `https://flagcdn.com/16x12/${code}.png`;
-            if (flagText) flagText.innerText = flagList.find(f => f[0] === code)?.[1] || code;
+        if (resolvedFlag !== "" && !isUnreplaced(resolvedFlag)) {
+            setFlagUI(resolvedFlag);
         }
 
         if (statusEl) {
@@ -941,7 +984,6 @@ function getSystemHTML(systemKey, ctx) {
         }
     }
 
-    // First apply backend-injected seed values immediately (so source has exact values)
     applyFields(backendSeed);
 
     async function fillUserData() {
@@ -971,6 +1013,9 @@ function getSystemHTML(systemKey, ctx) {
     const saveBtn = document.getElementById("saveCloudBtn");
     if (saveBtn) {
         addListener(saveBtn, "click", async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
             const button = e.currentTarget;
             const activeId = window.activeDeviceID;
             if (!activeId) return;
