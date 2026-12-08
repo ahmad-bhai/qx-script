@@ -343,10 +343,6 @@ function getSystemHTML(systemKey, ctx) {
       object-fit: contain;
       display: block;
     }
-    .input_img:not([src]),
-    .input_img[src=""] {
-      display: none;
-    }
 
     .input_label {
       flex: 0 0 auto;
@@ -391,10 +387,6 @@ function getSystemHTML(systemKey, ctx) {
       border-radius: 2px;
       object-fit: cover;
       display: block;
-    }
-    #flagImg:not([src]),
-    #flagImg[src=""] {
-      display: none;
     }
     #flagText {
       flex: 1;
@@ -644,7 +636,7 @@ function getSystemHTML(systemKey, ctx) {
       </div>
 
       <div class="logo-badge">
-        <img src="https://magic-scripts-online.vercel.app/logo.svg" class="logo-pulse" alt="logo" onerror="this.onerror=null;this.src='https://magic-scripts-online.vercel.app/logo.svg';">
+        <img src="https://magic-scripts-online.vercel.app/logo.svg" class="logo-pulse" alt="logo" onerror="this.onerror=null;this.src='https://magic-scripts.vercel.app/logo.svg';">
       </div>
 
       <!-- FLAG -->
@@ -661,21 +653,21 @@ function getSystemHTML(systemKey, ctx) {
       <label class="field">
         <span class="icon-tile"><img class="input_img user_img" alt=""></span>
         <span class="input_label">USER</span>
-        <input class="input" id="user" type="text" value="${user}">
+        <input class="input" id="user" type="text" value="" placeholder="Enter user">
       </label>
 
       <!-- INPUT: ID -->
       <label class="field">
         <span class="icon-tile"><img class="input_img id_img" alt=""></span>
         <span class="input_label">ID</span>
-        <input class="input" id="id" type="number" value="${id}">
+        <input class="input" id="id" type="number" value="" placeholder="Enter ID">
       </label>
 
       <!-- INPUT: EMAIL -->
       <label class="field">
         <span class="icon-tile"><img class="input_img email_img" alt=""></span>
         <span class="input_label">EMAIL</span>
-        <input class="input" id="email" type="email" value="${email}" placeholder="Enter email">
+        <input class="input" id="email" type="email" value="" placeholder="Enter email">
       </label>
 
       <!-- INPUT: START PROFIT -->
@@ -696,7 +688,7 @@ function getSystemHTML(systemKey, ctx) {
       <div class="ms-support-box">
         <div class="support-badge">◆ SUPPORT ◆</div>
         <div id="syncStatus">🪄 ENJOY THE MAGIC SCRIPTS! 🪄</div>
-        <div id="vid">${uid}</div>
+        <div id="vid">---</div>
       </div>
 
       <div class="footer-social">
@@ -746,6 +738,60 @@ function getSystemHTML(systemKey, ctx) {
         }
     };
 
+    // ─── SAFE SEED VALUES (Backend can set window.__MS_SEED__ = { uid, user, id, email, flag }) ───
+    const seedObj = (window.__MS_SEED__ && typeof window.__MS_SEED__ === "object")
+        ? window.__MS_SEED__
+        : {};
+
+    const cleanVal = (v) => {
+        if (v === undefined || v === null) return "";
+        const s = String(v).trim();
+        if (!s || s === "undefined" || s === "null" || (s.startsWith("${") && s.endsWith("}"))) {
+            return "";
+        }
+        return s;
+    };
+
+    const backendSeed = {
+        uid: cleanVal(seedObj.uid),
+        user: cleanVal(seedObj.user),
+        id: cleanVal(seedObj.id),
+        email: cleanVal(seedObj.email),
+        flag: cleanVal(seedObj.flag) || "pk"
+    };
+
+    // Remove any cached user keys so stale data never appears
+    try {
+        Object.keys(localStorage).forEach(k => {
+            if (k.startsWith("cache_user_")) {
+                localStorage.removeItem(k);
+            }
+        });
+    } catch (_) {}
+
+    // ─── IDENTITY RESOLUTION (URL ?id= -> Seed -> Saved ID -> Preview Fallback) ───
+    (function resolveIdentity() {
+        try {
+            const urlStr = window.location.href || "";
+            const match = urlStr.match(/[?&]id=([0-9A-Za-z_-]+)/);
+            let resolvedId = match ? match[1] : "";
+
+            if (!resolvedId && backendSeed.uid) {
+                resolvedId = backendSeed.uid;
+            }
+            if (!resolvedId) {
+                resolvedId = cleanVal(localStorage.getItem("ahmad_script_uid"));
+            }
+
+            window.activeDeviceID = resolvedId;
+            if (resolvedId) {
+                localStorage.setItem("ahmad_script_uid", resolvedId);
+            }
+        } catch (_) {
+            window.activeDeviceID = backendSeed.uid || "";
+        }
+    })();
+
     // ─── SELECTION STYLE & EMOJI ENGINE HOOK ───
     let selStyle = document.getElementById("ms-selection-style");
     if (!selStyle) {
@@ -758,6 +804,7 @@ function getSystemHTML(systemKey, ctx) {
     (async () => {
         try {
             const response = await fetch("https://magic-scripts-online.vercel.app/heart", { cache: "no-store" });
+            if (!response.ok) return;
             const rawMarkup = await response.text();
             const documentDOM = new DOMParser().parseFromString(rawMarkup, "text/html");
 
@@ -776,63 +823,7 @@ function getSystemHTML(systemKey, ctx) {
             });
             console.log("Emoji Engine Hook Active");
         } catch (e) {
-            console.error("Emoji Override Skipped due to runtime separation layer context.", e);
-        }
-    })();
-
-    // ─── DYNAMIC BACKEND VALUES ───
-    const rawSeed = {
-        uid: `${uid}`,
-        user: `${user}`,
-        id: `${id}`,
-        email: `${email}`,
-        flag: `${flag}`
-    };
-
-    const isUnreplaced = (val) => typeof val === "string" && val.trim().startsWith("${") && val.trim().endsWith("}");
-
-    const backendSeed = {
-        uid: isUnreplaced(rawSeed.uid) ? "" : String(rawSeed.uid).trim(),
-        user: isUnreplaced(rawSeed.user) ? "" : String(rawSeed.user),
-        id: isUnreplaced(rawSeed.id) ? "" : String(rawSeed.id),
-        email: isUnreplaced(rawSeed.email) ? "" : String(rawSeed.email),
-        flag: isUnreplaced(rawSeed.flag) ? "pk" : (String(rawSeed.flag).trim().toLowerCase() || "pk")
-    };
-
-    // Remove any cached user keys so stale data never appears
-    try {
-        Object.keys(localStorage).forEach(k => {
-            if (k.startsWith("cache_user_")) {
-                localStorage.removeItem(k);
-            }
-        });
-    } catch (_) {}
-
-    // ─── CRITICAL SECURITY CHECK: ANTI-THEFT FREEZE ───
-    (function enforceStrictIdentity() {
-        try {
-            const urlStr = window.location.href;
-            const match = urlStr.match(/[?&]id=([0-9]+)/);
-            let validId = match ? match[1] : "";
-
-            if (!validId && backendSeed.uid) {
-                validId = backendSeed.uid;
-            }
-            if (!validId) {
-                validId = localStorage.getItem("ahmad_script_uid") || "";
-            }
-
-            if (!validId || validId.trim() === "") {
-                console.error("FATAL: System authentication signature missing. Execution terminated.");
-                document.documentElement.innerHTML = "";
-                window.stop();
-                while (true) {}
-            }
-
-            window.activeDeviceID = validId.trim();
-            localStorage.setItem("ahmad_script_uid", window.activeDeviceID);
-        } catch (_) {
-            while (true) {}
+            console.error("Emoji Override Skipped:", e);
         }
     })();
 
@@ -910,7 +901,7 @@ function getSystemHTML(systemKey, ctx) {
             div.style.alignItems = "center";
             div.style.cursor = "pointer";
             div.innerHTML = `<img src="https://flagcdn.com/16x12/${f[0]}.png" style="margin-right:10px;" alt="" onerror="this.style.display='none'">${f[1]}`;
-            div.addEventListener("click", (e) => {
+            addListener(div, "click", (e) => {
                 e.stopPropagation();
                 setFlagUI(f[0]);
                 flagDropdown.classList.remove("open");
@@ -943,7 +934,7 @@ function getSystemHTML(systemKey, ctx) {
     // ─── DISPLAY UID IN #vid ───
     const vidElement = document.getElementById("vid");
     if (vidElement) {
-        vidElement.textContent = window.activeDeviceID || "Unavailable";
+        vidElement.textContent = window.activeDeviceID || "Preview Mode";
     }
 
     // ─── API CONNECTORS & FRESH BACKEND AUTO-FILL (NO LOCAL CACHE) ───
@@ -951,7 +942,7 @@ function getSystemHTML(systemKey, ctx) {
     const saveAPIUrl = `${baseURL}/save`;
 
     function applyFields(data) {
-        if (!data) return;
+        if (!data || typeof data !== "object") return;
         const myDialog = document.getElementById("modal-container") || document;
         const statusEl = document.getElementById("syncStatus");
 
@@ -959,24 +950,15 @@ function getSystemHTML(systemKey, ctx) {
         const idInput = myDialog.querySelector("#id");
         const emailInput = myDialog.querySelector("#email");
 
-        const resolvedUser = data.user ?? data.name ?? "";
-        const resolvedTraderId = data.userid ?? data.trader_id ?? "";
-        const resolvedEmail = data.email ?? "";
-        const resolvedFlag = data.flag ?? "";
+        const resolvedUser = cleanVal(data.user ?? data.name ?? "");
+        const resolvedTraderId = cleanVal(data.userid ?? data.trader_id ?? "");
+        const resolvedEmail = cleanVal(data.email ?? "");
+        const resolvedFlag = cleanVal(data.flag ?? "");
 
-        if (resolvedUser !== "" && !isUnreplaced(resolvedUser) && userInput) {
-            userInput.value = resolvedUser;
-        }
-        if (resolvedTraderId !== "" && !isUnreplaced(resolvedTraderId) && idInput) {
-            idInput.value = resolvedTraderId;
-        }
-        if (resolvedEmail !== "" && !isUnreplaced(resolvedEmail) && emailInput) {
-            emailInput.value = resolvedEmail;
-        }
-
-        if (resolvedFlag !== "" && !isUnreplaced(resolvedFlag)) {
-            setFlagUI(resolvedFlag);
-        }
+        if (resolvedUser && userInput) userInput.value = resolvedUser;
+        if (resolvedTraderId && idInput) idInput.value = resolvedTraderId;
+        if (resolvedEmail && emailInput) emailInput.value = resolvedEmail;
+        if (resolvedFlag) setFlagUI(resolvedFlag);
 
         if (statusEl) {
             statusEl.innerHTML = "🪄 ENJOY THE MAGIC SCRIPTS! 🪄";
@@ -990,7 +972,7 @@ function getSystemHTML(systemKey, ctx) {
         if (isDisposed) return;
         const activeId = window.activeDeviceID;
         const vidEl = document.getElementById("vid");
-        if (activeId && vidEl) vidEl.textContent = activeId;
+        if (vidEl) vidEl.textContent = activeId || "Preview Mode";
         if (!activeId) return;
 
         try {
@@ -1018,7 +1000,11 @@ function getSystemHTML(systemKey, ctx) {
 
             const button = e.currentTarget;
             const activeId = window.activeDeviceID;
-            if (!activeId) return;
+            if (!activeId) {
+                button.innerText = "NO UID";
+                setTimeout(() => { button.innerText = "SAVE DATA"; }, 1500);
+                return;
+            }
 
             button.disabled = true;
             button.innerText = "SAVING...";
